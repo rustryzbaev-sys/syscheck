@@ -1,12 +1,29 @@
 #!/bin/bash
 # syscheck.sh — вывод информации о системе в text или json
 
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Usage: syscheck.sh [--format text|json] [--help]
+
+Options:
+  --format text|json   Output format (default: text)
+  --format=text|json   Same, using '=' syntax
+  -h, --help           Show this help and exit
+USAGE
+}
+
 FORMAT="text"
 
 # Парсинг аргументов
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --format)
+      if [[ $# -lt 2 ]]; then
+        echo "error: --format requires a value (text|json)" >&2
+        exit 1
+      fi
       FORMAT="$2"
       shift 2
       ;;
@@ -14,15 +31,29 @@ while [[ $# -gt 0 ]]; do
       FORMAT="${1#*=}"
       shift
       ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
     *)
       echo "Unknown argument: $1" >&2
+      usage >&2
       exit 1
       ;;
   esac
 done
 
+# Экранирование значения для вставки в JSON
+json_escape() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  printf '%s' "$s"
+}
+
 # Сбор данных
-HOSTNAME=$(hostname)
+# SC_HOSTNAME позволяет переопределить hostname (используется в тестах)
+HOSTNAME="${SC_HOSTNAME:-$(hostname)}"
 if command -v sw_vers &>/dev/null; then
   MACOS=$(sw_vers -productVersion)
 else
@@ -31,7 +62,9 @@ fi
 ARCH=$(uname -m)
 DISK=$(df -h / | awk 'NR==2 {print $4}')
 if command -v brew &>/dev/null; then
-  BREW=$(brew --version | head -n1)
+  # Без пайпа: head -1 мог бы убить brew по SIGPIPE при set -o pipefail
+  BREW=$(brew --version 2>/dev/null) || BREW="not installed"
+  BREW="${BREW%%$'\n'*}"
 else
   BREW="not installed"
 fi
@@ -60,13 +93,13 @@ case "$FORMAT" in
   json)
     cat <<JSON
 {
-  "hostname": "$HOSTNAME",
-  "macOS": "$MACOS",
-  "architecture": "$ARCH",
-  "disk_free": "$DISK",
-  "homebrew": "$BREW",
-  "python3": "$PYTHON",
-  "node": "$NODE"
+  "hostname": "$(json_escape "$HOSTNAME")",
+  "macOS": "$(json_escape "$MACOS")",
+  "architecture": "$(json_escape "$ARCH")",
+  "disk_free": "$(json_escape "$DISK")",
+  "homebrew": "$(json_escape "$BREW")",
+  "python3": "$(json_escape "$PYTHON")",
+  "node": "$(json_escape "$NODE")"
 }
 JSON
     ;;
